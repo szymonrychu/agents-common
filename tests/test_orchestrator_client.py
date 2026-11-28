@@ -262,6 +262,38 @@ async def test_usage_quota_parsed(fake):
     assert fake.sessions == {}
 
 
+@pytest.mark.parametrize("code", ["usage_quota", "usage_soft_quota"])
+async def test_usage_refusal_codes(fake, code):
+    preset = fake.add_preset("p")
+    fake.refuse_usage(
+        NOW + timedelta(hours=2), code=code, metric="seven_day", percent=72.5, limit=70
+    )
+    async with make_client(fake) as client:
+        with pytest.raises(UsageQuotaRefused) as ei:
+            await client.create_session(preset.id, "q")
+    exc = ei.value
+    assert (exc.status, exc.code, exc.metric, exc.percent, exc.limit) == (
+        409,
+        code,
+        "seven_day",
+        72.5,
+        70,
+    )
+    assert exc.resets_at == NOW + timedelta(hours=2)
+    assert exc.retry_after is not None
+    assert exc.retry_after > 0
+
+
+async def test_other_409_code_is_not_usage_refusal(fake):
+    preset = fake.add_preset("p")
+    fake.refuse_usage(NOW + timedelta(hours=2), code="usage_other")
+    async with make_client(fake) as client:
+        with pytest.raises(OrchestratorError) as ei:
+            await client.create_session(preset.id, "q")
+    assert not isinstance(ei.value, UsageQuotaRefused)
+    assert ei.value.code == "usage_other"
+
+
 async def test_usage_quota_retry_after_falls_back_to_header():
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
