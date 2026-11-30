@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import base64
+import dataclasses
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from types import TracebackType
-from typing import Any, Self
+from typing import Any, Literal, Self
 
 import httpx
 from pydantic import BaseModel, ConfigDict, TypeAdapter
@@ -30,6 +31,42 @@ class OrchestratorError(Exception):
 class NotFound(OrchestratorError):
     """404 from agents-orchestrator."""
 
+
+@dataclass(frozen=True)
+class Entrypoint:
+    """The entrypoint block of a session create: which binding (chat room, webhook endpoint or
+    cron schedule `ref`) carries `overrides` over the preset, and who last wrote them."""
+
+    kind: Literal["chat", "webhook", "cron"]
+    ref: str
+    overrides: dict[str, Any]
+    written_by: Literal["user", "agent"]
+
+
+class OverridesRefused(OrchestratorError):
+    """422 or 403 with an override refusal code on entrypoint overrides (`check_overrides`, or a
+    create carrying them).
+
+    `code` is the server's code (`override_field_not_allowed`, `overrides_replicas_above_max`,
+    `override_not_tighter`, `privileged_target`, ...); `fields` names the offending override
+    fields when the orchestrator lists them (empty otherwise).
+    """
+
+    def __init__(self, status: int, code: str, message: str, fields: Sequence[str] = ()):
+        super().__init__(status, code, message)
+        self.fields = tuple(fields)
+
+
+_CHECK_SUFFIX = "/overrides/check"
+
+OVERRIDES_REFUSAL_CODES = frozenset(
+    {
+        "override_field_not_allowed",
+        "overrides_replicas_above_max",
+        "override_not_tighter",
+        "privileged_target",
+    }
+)
 
 DOWNLOAD_MAX_BYTES = 8388608
 
@@ -253,7 +290,7 @@ class OrchestratorClient:
         except httpx.HTTPError as exc:
             raise OrchestratorUnavailable(f"{method} {path}: {exc!r}") from exc
         _raise_for_status(method, path, resp)
-        return resp.json()
+        return resp.json() if resp.content else None
 
     async def list_presets(self) -> list[Preset]:
         return _PRESETS.validate_python(await self._request("GET", "/api/v1/presets"))
@@ -268,6 +305,7 @@ class OrchestratorClient:
         *,
         project: str | None = None,
         overrides: dict[str, Any] | None = None,
+        entrypoint: Entrypoint | None = None,
     ) -> Session:
         """Create a session from a preset; idempotent on slug (409 adopts the existing one).
 
@@ -275,13 +313,16 @@ class OrchestratorClient:
         `conflict` adopts the session of that slug only when it is in the requested project
         (any project when `project` is None); otherwise the conflict is re-raised.
 
-        `overrides` (keys `replicas`, `start_prompt`) is sent as the body's `overrides` object;
-        None leaves the body unchanged."""
+        `overrides` (manual overrides) is sent as the body's `overrides` object and `entrypoint`
+        as the body's `entrypoint` block ({kind, ref, overrides, written_by}); None for either
+        leaves the body unchanged. Bad overrides raise `OverridesRefused`."""
         body: dict[str, Any] = {"preset_id": str(preset_id), "slug": slug}
         if project is not None:
             body["project"] = project
         if overrides is not None:
             body["overrides"] = overrides
+        if entrypoint is not None:
+            body["entrypoint"] = dataclasses.asdict(entrypoint)
         try:
             data = await self._request("POST", "/api/v1/sessions", body)
         except OrchestratorError as exc:
@@ -293,6 +334,19 @@ class OrchestratorClient:
                     return session
             raise
         return Session.model_validate(data)
+
+    async def check_overrides(
+        self,
+        preset_id: uuid.UUID | str,
+        overrides: dict[str, Any],
+        written_by: Literal["user", "agent"],
+    ) -> None:
+        """Ask whether a create from the preset would accept these binding overrides
+        (`POST /api/v1/presets/{id}/overrides/check`, 204). A 422 or 403 raises
+        `OverridesRefused` (an `invalid_request` 422 counts here); any other 403/422 (e.g. an auth
+        `forbidden`) stays an `OrchestratorError`; an unknown preset raises `NotFound`."""
+        body = {"overrides": overrides, "written_by": written_by}
+        await self._request("POST", f"/api/v1/presets/{preset_id}/overrides/check", body)
 
     async def list_projects(self) -> list[Project]:
         """Active projects (`GET /api/v1/projects`, readable on the service port)."""
@@ -393,28 +447,39 @@ def _raise_for_status(method: str, path: str, resp: httpx.Response) -> None:
     if resp.status_code >= 500:
         raise OrchestratorUnavailable(f"{method} {path}: HTTP {resp.status_code}")
     if resp.status_code >= 400:
-        raise _error_from(resp)
+        raise _error_from(resp, check=path.endswith(_CHECK_SUFFIX))
 
 
 def _too_large(max_bytes: int) -> OrchestratorError:
     return OrchestratorError(413, "too_large", f"file is larger than {max_bytes} bytes")
 
 
-def _error_from(resp: httpx.Response) -> OrchestratorError:
-    code, message = "error", resp.text
+def _error_from(resp: httpx.Response, *, check: bool = False) -> OrchestratorError:
+    """Map an error response to its exception. `check` marks the overrides check route, where a
+    422 `invalid_request` is also an overrides refusal (on a create it is not told apart)."""
+    code, message, err = "error", resp.text, {}
     try:
         err = resp.json()["error"]
         code, message = str(err["code"]), str(err["message"])
     except (ValueError, KeyError, TypeError):
-        pass
+        err = {}
     if resp.status_code == 409 and code in USAGE_REFUSAL_CODES:
-        return _usage_quota_from(resp, code, message)
+        return _usage_quota_from(resp, err, code, message)
+    refusal = code in OVERRIDES_REFUSAL_CODES or (check and code == "invalid_request")
+    if resp.status_code in (403, 422) and refusal:
+        return OverridesRefused(resp.status_code, code, message, _fields_of(err))
     cls = NotFound if resp.status_code == 404 else OrchestratorError
     return cls(resp.status_code, code, message)
 
 
-def _usage_quota_from(resp: httpx.Response, code: str, message: str) -> UsageQuotaRefused:
-    err = resp.json()["error"]
+def _fields_of(err: dict[str, Any]) -> list[str]:
+    fields = err.get("fields")
+    return [str(f) for f in fields] if isinstance(fields, list) else []
+
+
+def _usage_quota_from(
+    resp: httpx.Response, err: dict[str, Any], code: str, message: str
+) -> UsageQuotaRefused:
     usage = err.get("usage")
     if not isinstance(usage, dict):
         usage = {}

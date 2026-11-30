@@ -6,9 +6,9 @@ service stays small.
 
 ## Install
 
-    agents-common @ git+https://github.com/szymonrychu/agents-common@v0.24.0
+    agents-common @ git+https://github.com/szymonrychu/agents-common@v1.0.0
 
-Test helpers need the extra: `agents-common[testing] @ git+https://github.com/szymonrychu/agents-common@v0.24.0`.
+Test helpers need the extra: `agents-common[testing] @ git+https://github.com/szymonrychu/agents-common@v1.0.0`.
 
 ## `settings`
 
@@ -126,9 +126,14 @@ Public names: `dispatch`, `post_update`, `running_session`, `session_finished`, 
 `dispatch`, `post_update` and `deliver` take an optional `attachments` list and pass it to
 `post_message`.
 
-`create_session(..., overrides={"replicas": 1, "start_prompt": "..."})` sends the body's `overrides`
-object (omitted when None); `PresetBinding.overrides` carries it and `dispatch(..., overrides=)`
-passes it on. The fake records `replicas` and `start_prompt` on the created session.
+`create_session(..., entrypoint=Entrypoint(kind, ref, overrides, written_by))` sends the body's
+`entrypoint` block (omitted when None; manual `overrides=` still goes in `overrides`);
+`PresetBinding.entrypoint` carries it and `dispatch(..., entrypoint=)` passes it on.
+`check_overrides(preset_id, overrides, written_by)` asks the orchestrator whether a create would
+accept the overrides (204) and raises `OverridesRefused(status, code, fields)` on 422/403, so a
+trigger service refuses a bad binding at save time. A create refused for the same codes raises
+`OverridesRefused` too. The fake records the `entrypoint` on the created session, records checks
+in `override_checks` and refuses them after `refuse_overrides(status, code, fields)`.
 
 `dispatch` lets `UsageQuotaRefused` propagate and finishes nothing: the run stays in progress
 for the caller to hold until `exc.retry_at(now)`.
@@ -246,5 +251,5 @@ Releases are git tags `vMAJOR.MINOR.PATCH`. Tags are never re-pointed: a fix is 
 Consumers pin a tag in their dependency line.
 
 Release jobs compute the next version with
-`pipx run --spec 'git+https://github.com/szymonrychu/agents-common@v0.24.0' next-version`
+`pipx run --spec 'git+https://github.com/szymonrychu/agents-common@v1.0.0' next-version`
 (prints nothing when HEAD is already released).

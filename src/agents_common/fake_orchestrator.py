@@ -43,11 +43,18 @@ class FakeOrchestrator:
         self.agent_tokens: dict[str, tuple[str, str]] = {}
         self._fail: dict[str, list[int]] = {}
         self._usage_refusals: list[tuple[datetime, str, float, int, str]] = []
+        self.override_checks: list[dict[str, Any]] = []
+        self._overrides_refusal: tuple[int, str, list[str]] | None = None
         self._next_message_id = 1
         self.app = Starlette(
             routes=[
                 Route("/api/v1/presets", self._wrap("list_presets", self._list_presets)),
                 Route("/api/v1/presets/{id}", self._wrap("get_preset", self._get_preset)),
+                Route(
+                    "/api/v1/presets/{id}/overrides/check",
+                    self._wrap("check_overrides", self._check_overrides),
+                    methods=["POST"],
+                ),
                 Route(
                     "/api/v1/sessions",
                     self._wrap("sessions", self._sessions),
@@ -223,6 +230,16 @@ class FakeOrchestrator:
         create nothing."""
         self._usage_refusals.extend([(resets_at, metric, percent, limit, code)] * times)
 
+    def refuse_overrides(
+        self, status: int = 422, code: str = "override_field_not_allowed", fields=("wrapper",)
+    ) -> None:
+        """Answer every overrides check, and every create carrying an entrypoint, with this refusal
+        until `accept_overrides`."""
+        self._overrides_refusal = (status, code, list(fields))
+
+    def accept_overrides(self) -> None:
+        self._overrides_refusal = None
+
     # plumbing ------------------------------------------------------------
 
     def _wrap(self, name: str, handler):
@@ -253,6 +270,19 @@ class FakeOrchestrator:
             return _error(404, "not_found", "preset not found")
         return JSONResponse(preset)
 
+    async def _check_overrides(self, request: Request):
+        if request.path_params["id"] not in self.presets:
+            return _error(404, "not_found", "preset not found")
+        self.override_checks.append(await request.json())
+        if self._overrides_refusal is not None:
+            return self._overrides_refused()
+        return Response(status_code=204)
+
+    def _overrides_refused(self):
+        status, code, fields = self._overrides_refusal
+        body = {"error": {"code": code, "message": f"refused {code}", "fields": fields}}
+        return JSONResponse(body, status_code=status)
+
     async def _sessions(self, request: Request):  # noqa: PLR0911
         if request.method == "GET":
             slug = request.query_params.get("slug")
@@ -270,6 +300,12 @@ class FakeOrchestrator:
             return _error(422, "project_archived", f"project {project!r} is archived")
         if any(s["slug"] == slug for s in self.sessions.values()):
             return _error(409, "conflict", f"session {slug!r} already exists")
+        if self._overrides_refusal is not None and body.get("entrypoint") is not None:
+            return self._overrides_refused()
+        merged = {
+            **((body.get("entrypoint") or {}).get("overrides") or {}),
+            **(body.get("overrides") or {}),
+        }
         sid = str(uuid.uuid4())
         session = {
             "id": sid,
@@ -279,8 +315,9 @@ class FakeOrchestrator:
             "project": project,
             "desired": "active",
             "close_requested_at": None,
-            "replicas": (body.get("overrides") or {}).get("replicas"),
-            "start_prompt": (body.get("overrides") or {}).get("start_prompt"),
+            "replicas": merged.get("replicas"),
+            "start_prompt": merged.get("start_prompt"),
+            "entrypoint": body.get("entrypoint"),
             "summary": {"ready": 0, "start_state": "booting", "ready_with_session": 0},
             "created_at": _now(),
         }

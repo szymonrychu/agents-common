@@ -11,9 +11,11 @@ import pytest
 
 from agents_common.fake_orchestrator import FakeOrchestrator
 from agents_common.orchestrator import (
+    Entrypoint,
     NotFound,
     OrchestratorClient,
     OrchestratorUnavailable,
+    OverridesRefused,
     UsageQuotaRefused,
 )
 from agents_common.runs import (
@@ -305,6 +307,15 @@ async def test_dispatch_preset_not_found_fails_the_run(fake, client, store, run)
     assert store.rows[1]["status"] == "failed"
     assert store.rows[1]["reason"] == "preset_not_found"
     assert fake.sessions == {}
+
+
+async def test_dispatch_overrides_refused_fails_the_run(fake, client, store, run):
+    fake.refuse_overrides(403, "override_not_tighter", ["resources"])
+    entrypoint = Entrypoint("cron", "nightly", {"resources": {}}, "agent")
+    with pytest.raises(OverridesRefused):
+        await dispatch(client, store, run, "x", MARK, entrypoint=entrypoint)
+    assert store.rows[1]["status"] == "failed"
+    assert store.rows[1]["reason"].startswith("override_not_tighter: ")
 
 
 async def test_dispatch_propagates_usage(fake, client, store, run):
@@ -685,10 +696,11 @@ async def test_recording_client_keeps_last_message(fake, client):
     assert (await recording.get_session(sid)).slug == "s-rec"
 
 
-async def test_binding_overrides_reach_create(fake, client, store):
+async def test_binding_entrypoint_reaches_create_once(fake, client, store):
     preset = fake.add_preset("p", project="default")
     binding = PresetBinding(
-        preset_id=str(preset.id), overrides={"replicas": 1, "start_prompt": "dream on"}
+        preset_id=str(preset.id),
+        entrypoint=Entrypoint("cron", "sched-1", {"replicas": 1, "model": "opus"}, "agent"),
     )
     ref = RunRef(
         id=1,
@@ -699,6 +711,10 @@ async def test_binding_overrides_reach_create(fake, client, store):
         started_at=T0,
     )
     store.add(ref)
-    out = await dispatch(client, store, ref, "x", MARK, overrides=binding.overrides)
-    session = fake.sessions[out.session_id]
-    assert (session["replicas"], session["start_prompt"]) == (1, "dream on")
+    out = await dispatch(client, store, ref, "x", MARK, entrypoint=binding.entrypoint)
+    assert fake.sessions[out.session_id]["entrypoint"] == {
+        "kind": "cron",
+        "ref": "sched-1",
+        "overrides": {"replicas": 1, "model": "opus"},
+        "written_by": "agent",
+    }
