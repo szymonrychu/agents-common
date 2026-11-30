@@ -42,7 +42,7 @@ class FakeOrchestrator:
         self.discarded: list[str] = []
         self.agent_tokens: dict[str, tuple[str, str]] = {}
         self._fail: dict[str, list[int]] = {}
-        self._usage_refusals: list[tuple[datetime, str, float, int]] = []
+        self._usage_refusals: list[tuple[datetime, str, float, int, str]] = []
         self._next_message_id = 1
         self.app = Starlette(
             routes=[
@@ -216,10 +216,12 @@ class FakeOrchestrator:
         percent: float = 90.0,
         limit: int = 80,
         times: int = 1,
+        code: str = "usage_quota",
     ) -> None:
         """Answer the next `times` create_session calls with the orchestrator's 409
-        `usage_quota` refusal (body and `Retry-After` header) and create nothing."""
-        self._usage_refusals.extend([(resets_at, metric, percent, limit)] * times)
+        `code` refusal (`usage_quota` or `usage_soft_quota`; body and `Retry-After` header) and
+        create nothing."""
+        self._usage_refusals.extend([(resets_at, metric, percent, limit, code)] * times)
 
     # plumbing ------------------------------------------------------------
 
@@ -286,11 +288,11 @@ class FakeOrchestrator:
         return JSONResponse(session, status_code=201)
 
     @staticmethod
-    def _usage_refusal(resets_at: datetime, metric: str, percent: float, limit: int):
+    def _usage_refusal(resets_at: datetime, metric: str, percent: float, limit: int, code: str):
         retry_after = max(1, int((resets_at - datetime.now(UTC)).total_seconds()))
         body = {
             "error": {
-                "code": "usage_quota",
+                "code": code,
                 "message": f"{metric} usage {percent}% is at or over the {limit}% limit",
                 "retry_after": retry_after,
                 "usage": {

@@ -37,8 +37,14 @@ _RETRY_MARGIN = timedelta(seconds=60)
 _RETRY_DEFAULT = timedelta(seconds=300)
 
 
+USAGE_REFUSAL_CODES = frozenset({"usage_quota", "usage_soft_quota"})
+
+
 class UsageQuotaRefused(OrchestratorError):
-    """409 `usage_quota`: the Claude usage gate refused a new session.
+    """409 `usage_quota` or `usage_soft_quota`: the Claude usage gate refused a new session.
+
+    `code` is the server's code: `usage_quota` is the hard limit, `usage_soft_quota` the
+    weekly soft limit.
 
     `metric` is the gating metric, `percent` its current usage, `limit` the threshold,
     `resets_at` when the window resets and `retry_after` the advised wait in seconds; each is
@@ -401,20 +407,20 @@ def _error_from(resp: httpx.Response) -> OrchestratorError:
         code, message = str(err["code"]), str(err["message"])
     except (ValueError, KeyError, TypeError):
         pass
-    if resp.status_code == 409 and code == "usage_quota":
-        return _usage_quota_from(resp, message)
+    if resp.status_code == 409 and code in USAGE_REFUSAL_CODES:
+        return _usage_quota_from(resp, code, message)
     cls = NotFound if resp.status_code == 404 else OrchestratorError
     return cls(resp.status_code, code, message)
 
 
-def _usage_quota_from(resp: httpx.Response, message: str) -> UsageQuotaRefused:
+def _usage_quota_from(resp: httpx.Response, code: str, message: str) -> UsageQuotaRefused:
     err = resp.json()["error"]
     usage = err.get("usage")
     if not isinstance(usage, dict):
         usage = {}
     return UsageQuotaRefused(
         resp.status_code,
-        "usage_quota",
+        code,
         message,
         metric=_field(str, usage.get("metric")),
         percent=_field(float, usage.get("percent")),

@@ -6,9 +6,9 @@ service stays small.
 
 ## Install
 
-    agents-common @ git+https://github.com/szymonrychu/agents-common@v0.23.0
+    agents-common @ git+https://github.com/szymonrychu/agents-common@v0.24.0
 
-Test helpers need the extra: `agents-common[testing] @ git+https://github.com/szymonrychu/agents-common@v0.23.0`.
+Test helpers need the extra: `agents-common[testing] @ git+https://github.com/szymonrychu/agents-common@v0.24.0`.
 
 ## `settings`
 
@@ -66,8 +66,8 @@ rows may not.
         session = await client.create_session(preset_id, "run-42")  # idempotent on slug
         await client.post_message(session.id, "hello")
 
-`create_session` raises `UsageQuotaRefused` (an `OrchestratorError`, 409 code `usage_quota`) when
-the Claude usage gate refuses a new session. It carries `metric`, `percent`, `limit`,
+`create_session` raises `UsageQuotaRefused` (an `OrchestratorError`, 409 code `usage_quota` or `usage_soft_quota`) when
+the Claude usage gate refuses a new session; `.code` carries the server's code. It carries `metric`, `percent`, `limit`,
 `resets_at` and `retry_after` (the body's `error.retry_after`, else the `Retry-After` header; each
 None when absent). `retry_at(now)` is when to try again: `resets_at` (else `now + retry_after`,
 else `now + 300 s`) plus 60 s, never earlier than `now + 60 s`. Needs agents-orchestrator 3.1.0.
@@ -96,8 +96,8 @@ Helpers: `add_preset(name, is_default=False, spec=None)`, `mark_sent(message_id)
 `complete_command(message_id, result="ok", turn_id=None)` and
 `fail_command(message_id, error, state="failed")` (`state` `failed` or `cancelled`; both mark the
 message `sent` with that command outcome),
-`refuse_usage(resets_at, *, metric="seven_day", percent=90.0, limit=80, times=1)` (the next
-`times` `create_session` calls answer the 409 `usage_quota` refusal with a `Retry-After` header
+`refuse_usage(resets_at, *, metric="seven_day", percent=90.0, limit=80, times=1, code="usage_quota")` (the next
+`times` `create_session` calls answer the 409 `code` refusal (`usage_quota` or `usage_soft_quota`) with a `Retry-After` header
 and create nothing),
 `put_file(session_id, path, data)` (makes it downloadable),
 `set_session_ready(session_id, ready=1, start_state="ready", ready_with_session=1)` (new sessions start `booting` with `ready` and `ready_with_session` 0), the `attachments`, `files` and
@@ -246,5 +246,5 @@ Releases are git tags `vMAJOR.MINOR.PATCH`. Tags are never re-pointed: a fix is 
 Consumers pin a tag in their dependency line.
 
 Release jobs compute the next version with
-`pipx run --spec 'git+https://github.com/szymonrychu/agents-common@v0.23.0' next-version`
+`pipx run --spec 'git+https://github.com/szymonrychu/agents-common@v0.24.0' next-version`
 (prints nothing when HEAD is already released).
