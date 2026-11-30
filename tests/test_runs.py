@@ -15,6 +15,7 @@ from agents_common.orchestrator import (
     NotFound,
     OrchestratorClient,
     OrchestratorUnavailable,
+    OverridesRefused,
     UsageQuotaRefused,
 )
 from agents_common.runs import (
@@ -306,6 +307,15 @@ async def test_dispatch_preset_not_found_fails_the_run(fake, client, store, run)
     assert store.rows[1]["status"] == "failed"
     assert store.rows[1]["reason"] == "preset_not_found"
     assert fake.sessions == {}
+
+
+async def test_dispatch_overrides_refused_fails_the_run(fake, client, store, run):
+    fake.refuse_overrides(403, "override_not_tighter", ["resources"])
+    entrypoint = Entrypoint("cron", "nightly", {"resources": {}}, "agent")
+    with pytest.raises(OverridesRefused):
+        await dispatch(client, store, run, "x", MARK, entrypoint=entrypoint)
+    assert store.rows[1]["status"] == "failed"
+    assert store.rows[1]["reason"].startswith("override_not_tighter: ")
 
 
 async def test_dispatch_propagates_usage(fake, client, store, run):

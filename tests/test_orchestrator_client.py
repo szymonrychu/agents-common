@@ -807,3 +807,18 @@ async def test_check_overrides_refusal(fake, status, code, fields):
         with pytest.raises(OverridesRefused) as err:
             await client.check_overrides(preset.id, {"wrapper": {}}, "user")
     assert (err.value.status, err.value.code, list(err.value.fields)) == (status, code, fields)
+
+
+async def test_create_session_overrides_refused(fake):
+    preset = fake.add_preset("p")
+    fake.refuse_overrides(403, "privileged_target", ["wrapper"])
+    entrypoint = Entrypoint("cron", "nightly", {"wrapper": {}}, "agent")
+    async with make_client(fake) as client:
+        with pytest.raises(OverridesRefused) as err:
+            await client.create_session(preset.id, "s", entrypoint=entrypoint)
+    assert (err.value.status, err.value.code, list(err.value.fields)) == (
+        403,
+        "privileged_target",
+        ["wrapper"],
+    )
+    assert fake.sessions == {}

@@ -233,7 +233,8 @@ class FakeOrchestrator:
     def refuse_overrides(
         self, status: int = 422, code: str = "override_field_not_allowed", fields=("wrapper",)
     ) -> None:
-        """Answer every overrides check with this refusal until `accept_overrides`."""
+        """Answer every overrides check, and every create carrying an entrypoint, with this refusal
+        until `accept_overrides`."""
         self._overrides_refusal = (status, code, list(fields))
 
     def accept_overrides(self) -> None:
@@ -274,10 +275,13 @@ class FakeOrchestrator:
             return _error(404, "not_found", "preset not found")
         self.override_checks.append(await request.json())
         if self._overrides_refusal is not None:
-            status, code, fields = self._overrides_refusal
-            body = {"error": {"code": code, "message": f"refused {code}", "fields": fields}}
-            return JSONResponse(body, status_code=status)
+            return self._overrides_refused()
         return Response(status_code=204)
+
+    def _overrides_refused(self):
+        status, code, fields = self._overrides_refusal
+        body = {"error": {"code": code, "message": f"refused {code}", "fields": fields}}
+        return JSONResponse(body, status_code=status)
 
     async def _sessions(self, request: Request):  # noqa: PLR0911
         if request.method == "GET":
@@ -286,6 +290,8 @@ class FakeOrchestrator:
         if self._usage_refusals:
             return self._usage_refusal(*self._usage_refusals.pop(0))
         body = await request.json()
+        if self._overrides_refusal is not None and body.get("entrypoint") is not None:
+            return self._overrides_refused()
         preset_id, slug = body.get("preset_id"), body.get("slug")
         if preset_id not in self.presets:
             return _error(404, "not_found", "preset not found")

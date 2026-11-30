@@ -21,6 +21,7 @@ from agents_common.orchestrator import (
     NotFound,
     OrchestratorClient,
     OrchestratorError,
+    OverridesRefused,
     Session,
 )
 
@@ -83,7 +84,9 @@ async def dispatch(
     `entrypoint` (a `PresetBinding.entrypoint`) is sent as the create's entrypoint block.
 
     A missing preset or session finishes the run failed (`preset_not_found`,
-    `session_not_found`) and re-raises the NotFound; other agents-orchestrator errors propagate,
+    `session_not_found`) and re-raises the NotFound; refused overrides (`OverridesRefused`, a
+    permanent refusal: the binding is bad against the preset) finish the run failed with
+    "<code>: <message>" and re-raise; other agents-orchestrator errors propagate,
     among them `UsageQuotaRefused` (the usage gate refused the session): nothing is finished and
     the run is left as it was, so the caller can hold it until `retry_at`.
     """
@@ -95,6 +98,9 @@ async def dispatch(
             )
         except NotFound:
             await store.finish(run.id, "failed", "preset_not_found")
+            raise
+        except OverridesRefused as exc:
+            await store.finish(run.id, "failed", f"{exc.code}: {exc.message}")
             raise
         session_id = str(session.id)
         await store.set_session(run.id, session_id)
