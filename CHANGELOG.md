@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.24.0
+
+Soft usage refusal (S-101). No breaking change.
+
+- `OrchestratorClient`: a 409 with code `usage_soft_quota` is a usage refusal like `usage_quota` (`USAGE_REFUSAL_CODES`); the refusal carries the server's code so callers can tell the soft from the hard limit. `FakeOrchestrator` can simulate both codes.
+
 ## v0.23.0
 
 `next-version` console script (S-99). No breaking change.
