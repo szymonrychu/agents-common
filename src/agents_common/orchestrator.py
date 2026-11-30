@@ -44,7 +44,8 @@ class Entrypoint:
 
 
 class OverridesRefused(OrchestratorError):
-    """422 or 403 on entrypoint overrides (`check_overrides`, or a create carrying them).
+    """422 or 403 with an override refusal code on entrypoint overrides (`check_overrides`, or a
+    create carrying them).
 
     `code` is the server's code (`override_field_not_allowed`, `overrides_replicas_above_max`,
     `override_not_tighter`, `privileged_target`, ...); `fields` names the offending override
@@ -55,6 +56,8 @@ class OverridesRefused(OrchestratorError):
         super().__init__(status, code, message)
         self.fields = tuple(fields)
 
+
+_CHECK_SUFFIX = "/overrides/check"
 
 OVERRIDES_REFUSAL_CODES = frozenset(
     {
@@ -340,16 +343,10 @@ class OrchestratorClient:
     ) -> None:
         """Ask whether a create from the preset would accept these binding overrides
         (`POST /api/v1/presets/{id}/overrides/check`, 204). A 422 or 403 raises
-        `OverridesRefused`; an unknown preset raises `NotFound`."""
+        `OverridesRefused` (an `invalid_request` 422 counts here); any other 403/422 (e.g. an auth
+        `forbidden`) stays an `OrchestratorError`; an unknown preset raises `NotFound`."""
         body = {"overrides": overrides, "written_by": written_by}
-        try:
-            await self._request("POST", f"/api/v1/presets/{preset_id}/overrides/check", body)
-        except OverridesRefused:
-            raise
-        except OrchestratorError as exc:
-            if exc.status not in (403, 422):
-                raise
-            raise OverridesRefused(exc.status, exc.code, exc.message) from exc
+        await self._request("POST", f"/api/v1/presets/{preset_id}/overrides/check", body)
 
     async def list_projects(self) -> list[Project]:
         """Active projects (`GET /api/v1/projects`, readable on the service port)."""
@@ -450,35 +447,39 @@ def _raise_for_status(method: str, path: str, resp: httpx.Response) -> None:
     if resp.status_code >= 500:
         raise OrchestratorUnavailable(f"{method} {path}: HTTP {resp.status_code}")
     if resp.status_code >= 400:
-        raise _error_from(resp)
+        raise _error_from(resp, check=path.endswith(_CHECK_SUFFIX))
 
 
 def _too_large(max_bytes: int) -> OrchestratorError:
     return OrchestratorError(413, "too_large", f"file is larger than {max_bytes} bytes")
 
 
-def _error_from(resp: httpx.Response) -> OrchestratorError:
-    code, message = "error", resp.text
+def _error_from(resp: httpx.Response, *, check: bool = False) -> OrchestratorError:
+    """Map an error response to its exception. `check` marks the overrides check route, where a
+    422 `invalid_request` is also an overrides refusal (on a create it is not told apart)."""
+    code, message, err = "error", resp.text, {}
     try:
         err = resp.json()["error"]
         code, message = str(err["code"]), str(err["message"])
     except (ValueError, KeyError, TypeError):
-        pass
+        err = {}
     if resp.status_code == 409 and code in USAGE_REFUSAL_CODES:
-        return _usage_quota_from(resp, code, message)
-    if resp.status_code in (403, 422) and code in OVERRIDES_REFUSAL_CODES:
-        return OverridesRefused(resp.status_code, code, message, _fields_of(resp))
+        return _usage_quota_from(resp, err, code, message)
+    refusal = code in OVERRIDES_REFUSAL_CODES or (check and code == "invalid_request")
+    if resp.status_code in (403, 422) and refusal:
+        return OverridesRefused(resp.status_code, code, message, _fields_of(err))
     cls = NotFound if resp.status_code == 404 else OrchestratorError
     return cls(resp.status_code, code, message)
 
 
-def _fields_of(resp: httpx.Response) -> list[str]:
-    fields = resp.json()["error"].get("fields")
+def _fields_of(err: dict[str, Any]) -> list[str]:
+    fields = err.get("fields")
     return [str(f) for f in fields] if isinstance(fields, list) else []
 
 
-def _usage_quota_from(resp: httpx.Response, code: str, message: str) -> UsageQuotaRefused:
-    err = resp.json()["error"]
+def _usage_quota_from(
+    resp: httpx.Response, err: dict[str, Any], code: str, message: str
+) -> UsageQuotaRefused:
     usage = err.get("usage")
     if not isinstance(usage, dict):
         usage = {}

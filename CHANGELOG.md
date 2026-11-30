@@ -5,8 +5,8 @@
 Entrypoint overrides (S-128). Breaking: `PresetBinding.overrides` is replaced by `PresetBinding.entrypoint` and `dispatch(overrides=)` by `dispatch(entrypoint=)`.
 
 - `Entrypoint(kind, ref, overrides, written_by)`; `OrchestratorClient.create_session(..., entrypoint=)` sends it as the body's `entrypoint` block (`overrides=` stays for manual overrides).
-- `OrchestratorClient.check_overrides(preset_id, overrides, written_by)` and `OverridesRefused(status, code, fields)` (raised for 422/403 on overrides, also by `create_session`). `dispatch` finishes the run failed with `<code>: <message>` and re-raises when the create is refused.
-- `FakeOrchestrator`: records the entrypoint, serves the check route, `refuse_overrides`/`accept_overrides` (also refuses a create carrying an entrypoint).
+- `OrchestratorClient.check_overrides(preset_id, overrides, written_by)` and `OverridesRefused(status, code, fields)` (raised for the override refusal codes on 403/422, and for a 422 `invalid_request` on the check route only; any other 403/422 stays `OrchestratorError`; `fields` always kept; also raised by `create_session`). `dispatch` finishes the run failed with `<code>: <message>` and re-raises when the create is refused.
+- `FakeOrchestrator`: records the entrypoint, serves the check route, `refuse_overrides`/`accept_overrides` (also refuses a create carrying an entrypoint, after the preset 404 and slug 409 checks like the real orchestrator; records `replicas`/`start_prompt` from the entrypoint overrides, manual overrides winning per field).
 
 ## v0.24.0
 

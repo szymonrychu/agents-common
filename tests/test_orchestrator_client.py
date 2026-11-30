@@ -822,3 +822,32 @@ async def test_create_session_overrides_refused(fake):
         ["wrapper"],
     )
     assert fake.sessions == {}
+
+
+async def test_check_overrides_non_override_403_is_plain_error(fake):
+    preset = fake.add_preset("p")
+    fake.fail_next("check_overrides", 403)
+    async with make_client(fake) as client:
+        with pytest.raises(OrchestratorError) as err:
+            await client.check_overrides(preset.id, {}, "user")
+    assert not isinstance(err.value, OverridesRefused)
+    assert err.value.status == 403
+
+
+async def test_fake_create_unknown_preset_beats_overrides_refusal(fake):
+    fake.refuse_overrides()
+    entrypoint = Entrypoint("cron", "nightly", {"wrapper": {}}, "agent")
+    async with make_client(fake) as client:
+        with pytest.raises(NotFound):
+            await client.create_session(uuid.uuid4(), "s", entrypoint=entrypoint)
+
+
+async def test_fake_create_records_merged_overrides_manual_wins(fake):
+    preset = fake.add_preset("p")
+    entrypoint = Entrypoint("chat", "r", {"replicas": 2, "start_prompt": "ep"}, "user")
+    async with make_client(fake) as client:
+        await client.create_session(
+            preset.id, "s", entrypoint=entrypoint, overrides={"replicas": 3}
+        )
+    (session,) = fake.sessions.values()
+    assert (session["replicas"], session["start_prompt"]) == (3, "ep")

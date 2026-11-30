@@ -290,8 +290,6 @@ class FakeOrchestrator:
         if self._usage_refusals:
             return self._usage_refusal(*self._usage_refusals.pop(0))
         body = await request.json()
-        if self._overrides_refusal is not None and body.get("entrypoint") is not None:
-            return self._overrides_refused()
         preset_id, slug = body.get("preset_id"), body.get("slug")
         if preset_id not in self.presets:
             return _error(404, "not_found", "preset not found")
@@ -302,6 +300,12 @@ class FakeOrchestrator:
             return _error(422, "project_archived", f"project {project!r} is archived")
         if any(s["slug"] == slug for s in self.sessions.values()):
             return _error(409, "conflict", f"session {slug!r} already exists")
+        if self._overrides_refusal is not None and body.get("entrypoint") is not None:
+            return self._overrides_refused()
+        merged = {
+            **((body.get("entrypoint") or {}).get("overrides") or {}),
+            **(body.get("overrides") or {}),
+        }
         sid = str(uuid.uuid4())
         session = {
             "id": sid,
@@ -311,8 +315,8 @@ class FakeOrchestrator:
             "project": project,
             "desired": "active",
             "close_requested_at": None,
-            "replicas": (body.get("overrides") or {}).get("replicas"),
-            "start_prompt": (body.get("overrides") or {}).get("start_prompt"),
+            "replicas": merged.get("replicas"),
+            "start_prompt": merged.get("start_prompt"),
             "entrypoint": body.get("entrypoint"),
             "summary": {"ready": 0, "start_state": "booting", "ready_with_session": 0},
             "created_at": _now(),
