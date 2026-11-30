@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.0.0
+
+Entrypoint overrides (S-128). Breaking: `PresetBinding.overrides` is replaced by `PresetBinding.entrypoint` and `dispatch(overrides=)` by `dispatch(entrypoint=)`.
+
+- `Entrypoint(kind, ref, overrides, written_by)`; `OrchestratorClient.create_session(..., entrypoint=)` sends it as the body's `entrypoint` block (`overrides=` stays for manual overrides).
+- `OrchestratorClient.check_overrides(preset_id, overrides, written_by)` and `OverridesRefused(status, code, fields)` (raised for 422/403 on overrides, also by `create_session`).
+- `FakeOrchestrator`: records the entrypoint, serves the check route, `refuse_overrides`/`accept_overrides`.
+
 ## v0.24.0
 
 Soft usage refusal (S-101). No breaking change.
