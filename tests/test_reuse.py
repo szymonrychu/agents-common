@@ -89,6 +89,13 @@ def test_preset_reuse_flag():
     assert Session(id=pid, slug="s").status is None
 
 
+def test_session_is_superleader_reads_session_messaging():
+    sid = uuid.uuid4()
+    assert Session(id=sid, slug="s", spec={"session_messaging": True}).is_superleader is True
+    assert Session(id=sid, slug="s", spec={"session_messaging": False}).is_superleader is False
+    assert Session(id=sid, slug="s").is_superleader is False
+
+
 async def test_running_session_states(client, fake):
     cid = await _session(client, fake)
     found = await running_session(client, cid)
