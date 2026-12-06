@@ -163,6 +163,13 @@ class Session(_Model):
     project: str = "default"
     summary: SessionSummary | None = None
     close_requested_at: datetime | None = None
+    spec: dict[str, Any] = {}
+
+    @property
+    def is_superleader(self) -> bool:
+        """True for a session whose spec sets `session_messaging` (the orchestrator's own
+        superleader test)."""
+        return self.spec.get("session_messaging") is True
 
     @property
     def is_up(self) -> bool:
