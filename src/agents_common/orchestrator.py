@@ -313,6 +313,8 @@ class OrchestratorClient:
         project: str | None = None,
         overrides: dict[str, Any] | None = None,
         entrypoint: Entrypoint | None = None,
+        spec_key: str | None = None,
+        spec_trigger: Literal["created", "approved", "unblocked"] | None = None,
     ) -> Session:
         """Create a session from a preset; idempotent on slug (409 adopts the existing one).
 
@@ -322,7 +324,11 @@ class OrchestratorClient:
 
         `overrides` (manual overrides) is sent as the body's `overrides` object and `entrypoint`
         as the body's `entrypoint` block ({kind, ref, overrides, written_by}); None for either
-        leaves the body unchanged. Bad overrides raise `OverridesRefused`."""
+        leaves the body unchanged. Bad overrides raise `OverridesRefused`.
+
+        `spec_key` (S-<n>) makes the new session that spec's assignee and queues its start prompt;
+        `spec_trigger` (created, approved, unblocked; server default created) picks which one.
+        Errors: 422 unknown_spec / spec_project_mismatch, 503 taskboard_unavailable."""
         body: dict[str, Any] = {"preset_id": str(preset_id), "slug": slug}
         if project is not None:
             body["project"] = project
@@ -330,6 +336,10 @@ class OrchestratorClient:
             body["overrides"] = overrides
         if entrypoint is not None:
             body["entrypoint"] = dataclasses.asdict(entrypoint)
+        if spec_key is not None:
+            body["spec_key"] = spec_key
+        if spec_trigger is not None:
+            body["spec_trigger"] = spec_trigger
         try:
             data = await self._request("POST", "/api/v1/sessions", body)
         except OrchestratorError as exc:
@@ -341,6 +351,20 @@ class OrchestratorClient:
                     return session
             raise
         return Session.model_validate(data)
+
+    async def attach_spec(
+        self,
+        session_id: uuid.UUID | str,
+        spec_key: str,
+        trigger: Literal["created", "approved", "unblocked"] = "created",
+    ) -> int:
+        """Attach a taskboard spec to a running session (`POST /api/v1/sessions/{id}/spec`, 202):
+        the session becomes the spec's assignee and the start prompt for `trigger` is queued.
+        Returns the queued message id. Errors: 404, 409 session_deleting / spec_conflict,
+        422 unknown_spec / spec_project_mismatch, 503 taskboard_unavailable."""
+        body = {"spec_key": spec_key, "trigger": trigger}
+        data = await self._request("POST", f"/api/v1/sessions/{session_id}/spec", body)
+        return int(data["message_id"])
 
     async def check_overrides(
         self,

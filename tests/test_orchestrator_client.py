@@ -216,6 +216,7 @@ SESSION_ROUTES = {
     "/api/v1/projects/{slug}",
     "/api/v1/sessions",
     "/api/v1/sessions/{id}",
+    "/api/v1/sessions/{id}/spec",
     "/api/v1/sessions/{id}/agent-token/verify",
     "/api/v1/sessions/{id}/messages",
     "/api/v1/sessions/{id}/files/download",
@@ -783,6 +784,35 @@ async def test_create_session_sends_entrypoint_block_only_when_given(fake, entry
             "overrides": {"model": "m"},
             "written_by": "user",
         }
+
+
+async def test_create_session_sends_spec_key_and_trigger_only_when_given(fake):
+    preset = fake.add_preset("p")
+    seen: list[dict] = []
+    inner = httpx.ASGITransport(app=fake.app)
+
+    class Spy(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            if request.method == "POST":
+                seen.append(json.loads(request.content))
+            return await inner.handle_async_request(request)
+
+    async with OrchestratorClient("http://orch", TOKEN, transport=Spy()) as client:
+        await client.create_session(preset.id, "plain")
+        await client.create_session(preset.id, "spec", spec_key="S-7", spec_trigger="approved")
+    assert "spec_key" not in seen[0] and "spec_trigger" not in seen[0]
+    assert seen[1]["spec_key"] == "S-7"
+    assert seen[1]["spec_trigger"] == "approved"
+
+
+async def test_attach_spec_posts_key_and_trigger(fake):
+    preset = fake.add_preset("p")
+    async with make_client(fake) as client:
+        session = await client.create_session(preset.id, "s-attach")
+        message_id = await client.attach_spec(session.id, "S-9", "unblocked")
+        assert message_id == 1
+        assert fake.sessions[str(session.id)]["spec_key"] == "S-9"
+        assert fake.sessions[str(session.id)]["spec_trigger"] == "unblocked"
 
 
 async def test_check_overrides_accepts_on_204(fake):
