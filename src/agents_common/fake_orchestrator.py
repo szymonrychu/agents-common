@@ -69,6 +69,11 @@ class FakeOrchestrator:
                     methods=["DELETE"],
                 ),
                 Route(
+                    "/api/v1/sessions/{id}/spec",
+                    self._wrap("attach_spec", self._attach_spec),
+                    methods=["POST"],
+                ),
+                Route(
                     "/api/v1/sessions/{id}/agent-token/verify",
                     self._wrap("verify_agent_token", self._verify_agent_token),
                     methods=["POST"],
@@ -318,6 +323,8 @@ class FakeOrchestrator:
             "replicas": merged.get("replicas"),
             "start_prompt": merged.get("start_prompt"),
             "entrypoint": body.get("entrypoint"),
+            "spec_key": body.get("spec_key"),
+            "spec_trigger": body.get("spec_trigger"),
             "summary": {"ready": 0, "start_state": "booting", "ready_with_session": 0},
             "created_at": _now(),
         }
@@ -351,6 +358,15 @@ class FakeOrchestrator:
         if project is None:
             return _error(404, "not_found", "project not found")
         return JSONResponse(project)
+
+    async def _attach_spec(self, request: Request):
+        session = self.sessions.get(request.path_params["id"])
+        if session is None:
+            return _error(404, "not_found", "session not found")
+        body = await request.json()
+        session["spec_key"] = body["spec_key"]
+        session["spec_trigger"] = body["trigger"]
+        return JSONResponse({"spec_key": body["spec_key"], "message_id": 1}, status_code=202)
 
     async def _get_session(self, request: Request):
         session = self.sessions.get(request.path_params["id"])
