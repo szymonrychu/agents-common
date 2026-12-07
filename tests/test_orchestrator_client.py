@@ -881,3 +881,22 @@ async def test_fake_create_records_merged_overrides_manual_wins(fake):
         )
     (session,) = fake.sessions.values()
     assert (session["replicas"], session["start_prompt"]) == (3, "ep")
+
+
+@pytest.mark.parametrize(
+    ("extra", "expected"),
+    [
+        ({"superleader_manageable": True}, True),
+        ({"superleader_manageable": False}, False),
+        ({}, False),
+    ],
+)
+async def test_get_preset_parses_superleader_manageable(extra, expected):
+    pid = uuid.uuid4()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"id": str(pid), "name": "p", **extra})
+
+    client = OrchestratorClient("http://orch", TOKEN, transport=httpx.MockTransport(handler))
+    async with client:
+        assert (await client.get_preset(pid)).superleader_manageable is expected

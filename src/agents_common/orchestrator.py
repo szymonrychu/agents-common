@@ -136,6 +136,7 @@ class Preset(_Model):
     spec: dict[str, Any] = {}
     labels: list[str] = []
     project: str = "default"
+    superleader_manageable: bool = False
 
     @property
     def reuse_running_agent(self) -> bool:
